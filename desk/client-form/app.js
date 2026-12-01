@@ -24,7 +24,7 @@ function matchIf(v,eq){eq=String(eq);return eq.charAt(0)==='!'?(v!=null&&v!==''&
 function shown(vals,q){if(q.seg&&q.seg!==S.seg)return false;if(q.f&&!hasFeat(q.f))return false;return !q.showIf||matchIf((vals||{})[q.showIf[0]],q.showIf[1])}
 function profileQs(){var b=PROFILE[S.seg].q.slice();if(S.seg==='commercial'&&IND[S.ind])b=b.concat(IND[S.ind].profile);return b}
 function spliceInd(base,ind,l){if(!ind||!ind.length)return base;var a=l==='mdamage'?'valn':l==='liab'?'liabNote':'appetite',i=-1;base.forEach(function(q,n){if(i<0&&q.id===a)i=n});if(i<0)i=base.length;return base.slice(0,i).concat(ind,base.slice(i))}
-function lineQs(l){var b=LINES[l].q.slice();var d=S.seg==='commercial'&&IND[S.ind]?IND[S.ind]:null;b=spliceInd(b,d&&d.lineQ[l],l);if(l==='bi'&&d&&MOBILE_TRADES[S.ind])b=mobileBI(b);return b}
+function lineQs(l){var b=LINES[l].q.slice();var d=S.seg==='commercial'&&IND[S.ind]?IND[S.ind]:null;b=spliceInd(b,d&&d.lineQ[l],l);if(l==='bi'&&d&&MOBILE_TRADES[S.ind])b=mobileBI(b,S.ind);return b}
 function availLines(){if(S.seg==='domestic')return SEG.domestic.lines.slice();var x=(IND[S.ind]&&IND[S.ind].xlines)||[];return x.concat(SEG.commercial.lines)}
 function defaultLines(){
   if(S.seg==='domestic')return ['house','contents','vehicle'];
@@ -285,10 +285,45 @@ async function encode(obj){
   var t=b64(bytes).replace(/(.{72})/g,'$1\n');
   return '-----BEGIN RENEWAL DATA '+tag+'-----\n'+t+'\n-----END RENEWAL DATA-----';
 }
+function sendFirst(){return String(BROKER.name||'').trim().split(/\s+/)[0]||''}
+function changesList(){
+  if(!S.orig)return null;
+  var cur=sections(),sv={c:S.c,p:S.p,l:S.l},old;
+  S.c=S.orig.c||{};S.p=S.orig.p||{};S.l=S.orig.l||{};
+  try{old=sections()}finally{S.c=sv.c;S.p=sv.p;S.l=sv.l}
+  var om={},seen={},out=[];
+  old.forEach(function(s){s.rows.forEach(function(r){om[s.title+'|'+r[0]]=r[1]})});
+  cur.forEach(function(s){s.rows.forEach(function(r){var k=s.title+'|'+r[0];seen[k]=1;if(om[k]!==r[1])out.push(r[0]+': '+r[1]+(om[k]!=null?'  (was: '+om[k]+')':'  (added)'))})});
+  old.forEach(function(s){s.rows.forEach(function(r){var k=s.title+'|'+r[0];if(!seen[k])out.push(r[0]+': removed  (was: '+r[1]+')')})});
+  return out;
+}
+function mailSubject(){return 'Renewal information - '+(S.c.name||'my insurance')+(S.c.renewal?' - renewal '+fmtDate(S.c.renewal):'')}
+function mailText(){
+  var first=sendFirst(),L=[],ch=changesList(),who=S.decl.name||S.c.contact||S.c.name||'';
+  L.push('Hi '+(first||'there')+',','');
+  L.push(S.orig?'I have checked the renewal information you sent me. My answers are below.':'Here is my renewal information.');
+  L.push('','Confirmed by '+(S.decl.name||'')+' on '+fmtDate(today())+'. I have read the important information and confirm my answers are true and complete.');
+  if(ch){L.push('','CHANGES I MADE');if(ch.length)ch.forEach(function(x){L.push('- '+x)});else L.push('None. Everything you sent me was correct.')}
+  L.push('','SUMMARY','Type: '+(S.seg==='commercial'?'Business':'Home and personal')+(IND[S.ind]?' ('+IND[S.ind].name+')':''),'Covers: '+onLines().filter(function(l){return LINES[l]}).map(function(l){return LINES[l].name}).join(', '));
+  sections().forEach(function(s){if(!s.rows.length)return;L.push('',s.title.toUpperCase());s.rows.forEach(function(r){L.push(r[0]+': '+r[1])})});
+  var cn=Object.keys(S.notes||{});if(cn.length){L.push('','NOTES FROM THE SUM INSURED HELPERS');cn.forEach(function(k){L.push(k+': '+S.notes[k])})}
+  L.push('','Kind regards,',who);
+  if(packed)L.push('','','________________________________________','For '+(BROKER.firm||first||'my broker')+'’s records (please leave this in, it loads my answers into their system):',packed.slice(Math.max(0,packed.indexOf('-----BEGIN'))));
+  return L.join('\n');
+}
 function sendViewManual(){
-  var subj=encodeURIComponent('Renewal information: '+(S.c.name||''));
-  var body=encodeURIComponent('Hi '+BROKER.name.split(' ')[0]+',\n\nMy renewal information is below.\n\n');
-  return '<div class="card"><h2>Send your answers to us</h2><p class="lead">Almost done. Nothing has gone to us yet. Copy your answers and send them in an email.</p><ol class="steps"><li><div><b>Copy your answers</b><br><button class="btn pri" type="button" id="copyall"'+(packed?'':' disabled')+'>'+(packed?'Copy my answers':'Preparing…')+'</button> <span class="hint" id="copied"></span></div></li><li><div><b>Paste them into an email to</b><br><span style="font-family:var(--mono);overflow-wrap:anywhere" id="toaddr">'+BROKER.email+'</span> <button class="btn sm" type="button" id="copyaddr">Copy address</button><br><a href="mailto:'+BROKER.email+'?subject='+subj+'&body='+body+'" target="_blank" rel="noopener">Open my email app</a> <span class="hint">(this link may not work on every device, so the address is above)</span></div></li><li><div><b>Add anything else you have</b><br>Attach your current policy schedule, photos, valuations or sales figures to the same email if you can.</div></li></ol><div class="f"><label for="outtext">Your answers (select and copy if the button does not work)</label><textarea class="in out-text" id="outtext" readonly>'+esc(packed||'')+'</textarea></div><div class="notice">Questions? Call '+BROKER.name+' on '+BROKER.phone+(BROKER.mobile?' or '+BROKER.mobile:'')+'. Your answers stay on this device until you send the email.</div>'+nav(true,'',true)+'<div class="nav"><span></span><button class="btn sm" type="button" id="restart" data-arm="">Clear my answers from this device</button></div></div>';
+  var first=sendFirst(),to=BROKER.email||'';
+  return '<div class="card"><h2>Send your answers'+(first?' to '+esc(first):'')+'</h2><p class="lead">Almost done. Nothing has gone to us yet. Press the button to open an email with all your answers neatly laid out, then check it and press Send.</p>'+
+    '<div><button class="btn pri" type="button" id="mailnow"'+(packed?'':' disabled')+'>'+(packed?'Email my answers'+(first?' to '+esc(first):''):'Preparing…')+'</button></div><p class="hint" id="mailmsg" role="status" style="margin-top:8px"></p>'+
+    '<details class="notice" style="margin-top:14px"><summary style="cursor:pointer">Email didn’t open, or you use webmail?</summary><p style="margin:8px 0">Copy your answers, then paste them into a new email to <b style="font-family:var(--mono);overflow-wrap:anywhere">'+esc(to)+'</b>.</p><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" type="button" id="copyall"'+(packed?'':' disabled')+'>Copy my answers</button><button class="btn" type="button" id="copyaddr">Copy the email address</button></div><p class="hint" id="copied"></p></details>'+
+    '<div class="notice">Questions? Call '+esc(BROKER.name)+(BROKER.phone?' on '+esc(BROKER.phone):'')+'. You can attach your current policy schedule, photos or valuations to the same email.</div>'+nav(true,'',true)+'</div>';
+}
+function mailNow(){
+  var to=BROKER.email||'',txt=mailText(),m=$('mailmsg');
+  try{navigator.clipboard.writeText(txt).catch(function(){})}catch(e){}
+  var href='mailto:'+encodeURIComponent(to)+'?subject='+encodeURIComponent(mailSubject())+'&body='+encodeURIComponent(txt.replace(/\r?\n/g,'\r\n'));
+  var a=document.createElement('a');a.href=href;a.style.display='none';document.body.appendChild(a);a.click();setTimeout(function(){a.remove()},500);
+  if(m)m.textContent='Your email should now be open with your answers in it. Check it and press Send. If anything is missing, paste into the email: we have also copied everything for you.';
 }
 
 var SEND_ST='',SEND_ID='';
@@ -388,7 +423,7 @@ function applyPrefill(p){
   S.lines=ls.length?ls:defaultLines();
   S.lines.sort(function(x,y){return av.indexOf(x)-av.indexOf(y)});
   S.c=Object.assign({},p.c||{});S.p=Object.assign({},p.p||{});S.l=JSON.parse(JSON.stringify(p.l||{}));
-  S.calc={};S.notes={};S.decl={name:'',ok:false};S.pre=true;
+  S.calc={};S.notes={};S.decl={name:'',ok:false};S.pre=true;S.orig={c:JSON.parse(JSON.stringify(S.c)),p:JSON.parse(JSON.stringify(S.p)),l:JSON.parse(JSON.stringify(S.l))};
   if(p.b&&typeof p.b==='object'){S.broker=p.b;applyBroker(p.b)}
 }
 
@@ -461,7 +496,8 @@ document.addEventListener('click',function(e){
     if(o&&ai){var txt=acFmt(o.road,o.rec,o.sub,o.town);ai.value=txt;setVal(ai.dataset.sc,ai.dataset.q,txt);var lk2=$('lk_'+ai.id);if(lk2)lk2.innerHTML=lkHTML(txt);var bx=$('ac_'+ai.id);if(bx){bx.hidden=true;bx.innerHTML=''}save();ai.focus()}
   }
   else if(t.id==='sendnow'){doSend()}
-  else if(t.id==='copyall'&&packed){copy(packed,'copied')}
+  else if(t.id==='copyall'&&packed){copy(mailText(),'copied')}
+  else if(t.id==='mailnow'&&packed){mailNow()}
   else if(t.id==='copyaddr'){copy(BROKER.email,'copied')}
   else if(t.id==='restart'){if(t.dataset.arm!=='1'){t.dataset.arm='1';t.textContent='Press again to clear everything';return}try{localStorage.removeItem(LSK)}catch(x){}S={v:1,step:0,seg:'',ind:'',lines:[],c:{},p:{},l:{},calc:{},notes:{},decl:{name:'',ok:false}};packed=null;go(0)}
 });
