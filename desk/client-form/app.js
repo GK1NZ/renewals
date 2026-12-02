@@ -308,13 +308,13 @@ function mailText(){
   sections().forEach(function(s){if(!s.rows.length)return;L.push('',s.title.toUpperCase());s.rows.forEach(function(r){L.push(r[0]+': '+r[1])})});
   var cn=Object.keys(S.notes||{});if(cn.length){L.push('','NOTES FROM THE SUM INSURED HELPERS');cn.forEach(function(k){L.push(k+': '+S.notes[k])})}
   L.push('','Kind regards,',who);
-  if(packed)L.push('','','________________________________________','For '+(BROKER.firm||first||'my broker')+'’s records (please leave this in, it loads my answers into their system):',packed.slice(Math.max(0,packed.indexOf('-----BEGIN'))));
+  if(packed)L.push('','','________________________________________','For my broker’s records (please leave this in, it loads my answers into their system):',packed.slice(Math.max(0,packed.indexOf('-----BEGIN'))));
   return L.join('\n');
 }
 function sendViewManual(){
   var first=sendFirst(),to=BROKER.email||'';
-  return '<div class="card"><h2>Send your answers'+(first?' to '+esc(first):'')+'</h2><p class="lead">Almost done. Nothing has gone to us yet. Press the button to open an email with all your answers neatly laid out, then check it and press Send.</p>'+
-    '<div><button class="btn pri" type="button" id="mailnow"'+(packed?'':' disabled')+'>'+(packed?'Email my answers'+(first?' to '+esc(first):''):'Preparing…')+'</button></div><p class="hint" id="mailmsg" role="status" style="margin-top:8px"></p>'+
+  return '<div class="card"><h2>Send your answers to your broker</h2><p class="lead">Almost done. Nothing has gone to us yet. Press the button to open an email with all your answers neatly laid out, then check it and press Send.</p>'+
+    '<div><button class="btn pri" type="button" id="mailnow"'+(packed?'':' disabled')+'>'+(packed?'Email my answers to your broker':'Preparing…')+'</button></div><p class="hint" id="mailmsg" role="status" style="margin-top:8px"></p>'+
     '<details class="notice" style="margin-top:14px"><summary style="cursor:pointer">Email didn’t open, or you use webmail?</summary><p style="margin:8px 0">Copy your answers, then paste them into a new email to <b style="font-family:var(--mono);overflow-wrap:anywhere">'+esc(to)+'</b>.</p><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" type="button" id="copyall"'+(packed?'':' disabled')+'>Copy my answers</button><button class="btn" type="button" id="copyaddr">Copy the email address</button></div><p class="hint" id="copied"></p></details>'+
     '<div class="notice">Questions? Call '+esc(BROKER.name)+(BROKER.phone?' on '+esc(BROKER.phone):'')+'. You can attach your current policy schedule, photos or valuations to the same email.</div>'+nav(true,'',true)+'</div>';
 }
