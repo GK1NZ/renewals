@@ -599,7 +599,8 @@ var LINES={
   ]},
 
   mdamage:{name:'Material Damage',desc:'Buildings, plant, stock and fit-out',q:[
-    Q('premises','Premises addresses','area',{full:true}),
+    Q('premAddr','Main premises address','text',{full:true,addr:true,hint:'Filled in from the client\u2019s site address. Start typing to pick a different one.'}),
+    Q('premises','Other premises addresses (if any)','area',{full:true}),
     Q('tenure','Occupancy','opt',{full:true,opts:['Owner','Tenant']}),
     Q('bldg','Buildings sum insured','num',{sum:true,hint:'Ex GST if GST registered.'}),
     Q('plant','Plant, machinery and tools kept at your premises','num',{sum:true,f:'plant'}),
@@ -1784,7 +1785,7 @@ function autoPanel(v){var a=state.auto;if(!a||!v||a.addr!==String(v).trim())retu
   if(sm)h+='<img class="sitemap" alt="Aerial photo of the site with the address point marked" src="'+esc(sm.url)+'">';
   if(SM.msg)h+='<p class="small" role="status">'+esc(SM.msg)+'</p>';
   var hk=window.BDMG.linzKey(),hl=window.BDMG.ldsKey();
-  if(a.x)h+='<div class="btnrow"><a class="btn" href="'+esc(satUrl(a))+'" target="_blank" rel="noopener noreferrer">Open satellite view</a>'+((hk||hl)&&!SM.busy?'<button class="btn" type="button" data-act="ac_map">'+(sm?'Refresh site photo':'Add site photo')+'</button>':'')+'</div>';
+  if(a.x)h+='<div class="btnrow"><a class="btn" href="'+esc(satUrl(a))+'" target="_blank" rel="noopener noreferrer">Open satellite view</a>'+'<a class="btn" href="https://www.google.com/maps/@?api=1&map_action=pano&viewpoint='+Number(a.y).toFixed(6)+','+Number(a.x).toFixed(6)+'" target="_blank" rel="noopener noreferrer">Open Street View</a>'+((hk||hl)&&!SM.busy?'<button class="btn" type="button" data-act="ac_map">'+(sm?'Refresh site photo':'Add site photo')+'</button>':'')+'</div>';
   if(a.x&&!hk&&!hl&&!SM.keys)h+='<p class="small" style="margin-top:10px"><b>Want a photo of the site here, with the buildings outlined?</b> It takes two free LINZ keys.</p><div class="btnrow"><button class="btn" type="button" data-act="ac_keys">Add LINZ keys</button></div>';
   if(a.x&&SM.keys){
     var tk=SM.test||{},badge=function(v,has){return !has?'<span style="color:var(--muted)">Not added</span>':v==='ok'?'<b style="color:var(--ok,#1c7a3d)">✓ Working</b>':v==='bad'?'<b style="color:var(--bad,#b3261e)">✗ LINZ did not accept this key</b>':v==='net'?'<b style="color:var(--bad,#b3261e)">Could not reach LINZ. Check your connection.</b>':v==='wait'?'Checking…':'Saved';};
@@ -2175,7 +2176,7 @@ function calcBlock(l){if(l==='bi')return bwBlock();var C=CALC[l];if(!C)return ''
   h+='<label class="small" for="cl_'+C.key+'">'+esc(C.own)+' (saved on this device)</label><input type="url" id="cl_'+C.key+'" data-cordell="'+C.key+'" placeholder="Paste the link you use" value="'+esc(prefGet('cordell_'+C.key))+'" autocomplete="off"></div>';
   return h;}
 function onLines(){var o=state.off||{};return (state.lines||[]).filter(function(l){return !o[l];});}
-function lineView(l){var L=LINES[l],n=state.lines.indexOf(l)+1,off=!!(state.off&&state.off[l]);return '<h1 class="st">'+esc(L.name)+'</h1><p class="lead">'+esc(L.desc)+'. Policy line '+n+' of '+state.lines.length+'.</p><div class="chips" style="margin-bottom:12px"><label class="chip"><input type="checkbox" data-lineoff="'+l+'"'+(off?'':' checked')+'><span>Include this cover in the renewal</span></label></div>'+(off?'<div class="status warn">This cover is left out of the renewal and none of its answers will be included. Tick the box above to put it back.</div>':calcBlock(l)+fieldsHTML('line:'+l,lineQs(l)));}
+function lineView(l){if(l==='mdamage'){var md=state.data['line:mdamage']=state.data['line:mdamage']||{},ca=String((state.data.client||{}).address||'').trim();if(!md.premAddr&&ca){md.premAddr=ca;save();}}var L=LINES[l],n=state.lines.indexOf(l)+1,off=!!(state.off&&state.off[l]);return '<h1 class="st">'+esc(L.name)+'</h1><p class="lead">'+esc(L.desc)+'. Policy line '+n+' of '+state.lines.length+'.</p><div class="chips" style="margin-bottom:12px"><label class="chip"><input type="checkbox" data-lineoff="'+l+'"'+(off?'':' checked')+'><span>Include this cover in the renewal</span></label></div>'+(off?'<div class="status warn">This cover is left out of the renewal and none of its answers will be included. Tick the box above to put it back.</div>':calcBlock(l)+fieldsHTML('line:'+l,lineQs(l)));}
 
 function indListHTML(f){
   f=String(f||'').toLowerCase().trim();

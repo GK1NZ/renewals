@@ -313,16 +313,27 @@ function mailText(){
 }
 function sendViewManual(){
   var first=sendFirst(),to=BROKER.email||'';
+  if(S.sentAt)return thanksView();
   return '<div class="card"><h2>Send your answers to your broker</h2><p class="lead">Almost done. Nothing has gone to us yet. Press the button to open an email with all your answers neatly laid out, then check it and press Send.</p>'+
     '<div><button class="btn pri" type="button" id="mailnow"'+(packed?'':' disabled')+'>'+(packed?'Email my answers to your broker':'Preparing…')+'</button></div><p class="hint" id="mailmsg" role="status" style="margin-top:8px"></p>'+
     '<details class="notice" style="margin-top:14px"><summary style="cursor:pointer">Email didn’t open, or you use webmail?</summary><p style="margin:8px 0">Copy your answers, then paste them into a new email to <b style="font-family:var(--mono);overflow-wrap:anywhere">'+esc(to)+'</b>.</p><div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" type="button" id="copyall"'+(packed?'':' disabled')+'>Copy my answers</button><button class="btn" type="button" id="copyaddr">Copy the email address</button></div><p class="hint" id="copied"></p></details>'+
     '<div class="notice">Questions? Call '+esc(BROKER.name)+(BROKER.phone?' on '+esc(BROKER.phone):'')+'. You can attach your current policy schedule, photos or valuations to the same email.</div>'+nav(true,'',true)+'</div>';
+}
+function thanksView(){
+  var nm=String(S.decl.name||S.c.contact||'').trim().split(/\s+/)[0];
+  return '<div class="card" style="text-align:center"><div aria-hidden="true" style="width:64px;height:64px;border-radius:50%;background:var(--accent,#0b6e6e);color:#fff;font-size:36px;line-height:64px;margin:6px auto 12px">\u2713</div>'+
+    '<h2>Thank you'+(nm?', '+esc(nm):'')+'</h2><p class="lead">You\u2019ve completed your renewal information. Your email is open and ready with all your answers in it.</p>'+
+    '<div class="notice" style="text-align:left"><b>One last thing: press Send in your email.</b> Your answers reach your broker once the email is sent.</div>'+
+    '<div style="text-align:left;margin-top:14px"><b>What happens next</b><ul style="margin:6px 0 0;padding-left:20px;line-height:1.6"><li>Your broker checks your answers and comes back to you with any questions.</li><li>They approach insurers and send you their recommendation before your renewal date.</li></ul></div>'+
+    '<div style="display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:18px"><button class="btn" type="button" id="mailnow">Open the email again</button><button class="btn" type="button" id="copyall">Copy my answers</button><button class="btn" type="button" id="unsend">Change my answers</button></div><p class="hint" id="copied" role="status"></p>'+
+    (BROKER.name?'<p class="hint" style="margin-top:10px">Questions? Call '+esc(BROKER.name)+(BROKER.phone?' on '+esc(BROKER.phone):'')+'.</p>':'')+'</div>';
 }
 function mailNow(){
   var to=BROKER.email||'',txt=mailText(),m=$('mailmsg');
   try{navigator.clipboard.writeText(txt).catch(function(){})}catch(e){}
   var href='mailto:'+encodeURIComponent(to)+'?subject='+encodeURIComponent(mailSubject())+'&body='+encodeURIComponent(txt.replace(/\r?\n/g,'\r\n'));
   var a=document.createElement('a');a.href=href;a.style.display='none';document.body.appendChild(a);a.click();setTimeout(function(){a.remove()},500);
+  if(!S.sentAt){S.sentAt=Date.now();save();setTimeout(function(){render();try{window.scrollTo(0,0)}catch(e){}},400);return}
   if(m)m.textContent='Your email should now be open with your answers in it. Check it and press Send. If anything is missing, paste into the email: we have also copied everything for you.';
 }
 
@@ -423,7 +434,7 @@ function applyPrefill(p){
   S.lines=ls.length?ls:defaultLines();
   S.lines.sort(function(x,y){return av.indexOf(x)-av.indexOf(y)});
   S.c=Object.assign({},p.c||{});S.p=Object.assign({},p.p||{});S.l=JSON.parse(JSON.stringify(p.l||{}));
-  S.calc={};S.notes={};S.decl={name:'',ok:false};S.pre=true;S.orig={c:JSON.parse(JSON.stringify(S.c)),p:JSON.parse(JSON.stringify(S.p)),l:JSON.parse(JSON.stringify(S.l))};
+  S.calc={};S.notes={};S.decl={name:'',ok:false};S.pre=true;S.sentAt=0;S.orig={c:JSON.parse(JSON.stringify(S.c)),p:JSON.parse(JSON.stringify(S.p)),l:JSON.parse(JSON.stringify(S.l))};
   if(p.b&&typeof p.b==='object'){S.broker=p.b;applyBroker(p.b)}
 }
 
@@ -498,6 +509,7 @@ document.addEventListener('click',function(e){
   else if(t.id==='sendnow'){doSend()}
   else if(t.id==='copyall'&&packed){copy(mailText(),'copied')}
   else if(t.id==='mailnow'&&packed){mailNow()}
+  else if(t.id==='unsend'){S.sentAt=0;save();render()}
   else if(t.id==='copyaddr'){copy(BROKER.email,'copied')}
   else if(t.id==='restart'){if(t.dataset.arm!=='1'){t.dataset.arm='1';t.textContent='Press again to clear everything';return}try{localStorage.removeItem(LSK)}catch(x){}S={v:1,step:0,seg:'',ind:'',lines:[],c:{},p:{},l:{},calc:{},notes:{},decl:{name:'',ok:false}};packed=null;go(0)}
 });

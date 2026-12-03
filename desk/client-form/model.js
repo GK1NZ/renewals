@@ -159,7 +159,8 @@ var LINES={
   ]},
 
   mdamage:{name:'Material Damage',desc:'Buildings, plant, stock and fit-out',q:[
-    Q('premises','Premises addresses','area',{full:true}),
+    Q('premAddr','Main premises address','text',{full:true,addr:true,hint:'Filled in from the client\u2019s site address. Start typing to pick a different one.'}),
+    Q('premises','Other premises addresses (if any)','area',{full:true}),
     Q('tenure','Occupancy','opt',{full:true,opts:['Owner','Tenant']}),
     Q('bldg','Buildings sum insured','num',{sum:true,hint:'Ex GST if GST registered.'}),
     Q('plant','Plant, machinery and tools kept at your premises','num',{sum:true,f:'plant'}),
