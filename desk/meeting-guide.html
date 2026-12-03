@@ -1512,6 +1512,7 @@ async function hzRun(){
   var reg=HZR[ta],jobs=[];
   if(reg)reg.chk.forEach(function(c){jobs.push(safe(hzCheck(c,a),c.l));});
   var pj=ta==='Christchurch City'?hzProp(a).catch(function(){return [];}):Promise.resolve([]);
+  var ej=epbCheck(a,ta).catch(function(){return null;});
   jobs.push(safe(hzFault(a),'Nearest active fault'));
   if(bm)jobs.push(safe(hzHeight(a,bm),'Ground height'));
   var res=await Promise.all(jobs),prop=await pj;
@@ -1520,9 +1521,9 @@ async function hzRun(){
   if(ta)rows.push({l:'District council',v:ta,s:'info'});
   if(reg)src.push(reg.who);
   else rows.push({l:'Council hazard maps',v:ta?'Not covered in Broker Desk yet. Check the council\u2019s own hazard map.':'Couldn\u2019t find the council for this address',s:'nc'});
-  rows=rows.concat(res);src.push('GNS Science NZ Active Faults Database');if(bm)src.push('LINZ elevation');
+  rows=rows.concat(res);var ep=await ej;if(my!==HZ.seq||!state.auto||state.auto.addr!==addr)return;if(ep){rows.push(ep.row);src.push('MBIE earthquake-prone building register');}src.push('GNS Science NZ Active Faults Database');if(bm)src.push('LINZ elevation');
   if(prop.length)src.push('Christchurch City Council rating and building data');
-  a=state.auto;a.ta=ta;a.hz={rows:rows,prop:prop,src:src,ta:ta,at:new Date().toISOString().slice(0,10)};
+  a=state.auto;a.ta=ta;a.hz={rows:rows,prop:prop,src:src,ta:ta,epb:!!(ep&&ep.hit),at:new Date().toISOString().slice(0,10)};
   a.flood=rows.filter(function(r){return r.s!=='err'&&r.s!=='nc';}).concat(prop).map(function(r){return [r.l,r.v];});
   save();smRefresh();
 }
@@ -1533,6 +1534,7 @@ function hzPanel(a){
   var nc=a.hz.rows.some(function(r){return r.s==='nc';}),er=a.hz.rows.some(function(r){return r.s==='err';});
   if(nc&&a.hz.ta)h+='<p class="small"><a href="'+esc('https://www.google.com/search?q='+encodeURIComponent(a.hz.ta+' council natural hazards flood map'))+'" target="_blank" rel="noopener noreferrer">Find the '+esc(a.hz.ta)+' hazard map</a></p>';
   if(er)h+='<div class="btnrow"><button class="btn" type="button" data-act="hz_retry">Check again</button></div>';
+  h+=epbHTML(a);
   return h;
 }
 /* NZ-wide address search through the LINZ Data Service, for addresses outside the built-in list */
@@ -1549,6 +1551,86 @@ function hzSearch(inp,P,box){
     box.innerHTML=out.length?out.map(function(o,i){return '<button type="button" class="aci" role="option" data-act="ac_pick" data-for="'+esc(inp.id)+'" data-i="'+i+'">'+esc(o.full)+'</button>';}).join(''):'<div class="acn">No match anywhere in New Zealand. Check the number and street, or enter the address by hand.</div>';
   }).catch(function(e){if(my!==HZ.sseq)return;box.innerHTML='<div class="acn">'+(e&&e.key?'Your LINZ Data Service key doesn\u2019t allow address searches. On data.linz.govt.nz, create a key with WFS access and paste it under LINZ keys.':'Couldn\u2019t search all of New Zealand just now. Enter the address by hand, or try again.')+'</div>';});
   return true;
+}
+
+/* epb */
+/* MBIE earthquake-prone building register: a bundled copy, or a newer CSV the broker loads on this device */
+var EPB={db:null,p:null,msg:''},EPB_LS='bd_epb';
+var EPB_COLS=['Unit','Street number','Street alpha','Street name','Street type','Suburb','Town/City','Common name 1','Notice type','Date of issue','Earthquake rating','Seismic work deadline','Priority building','Notice issued by','Heritage status','Area of seismic risk'];
+var EPB_AB={st:'street',str:'street',rd:'road',ave:'avenue',av:'avenue',avuenue:'avenue',hwy:'highway',sh:'state highway',cres:'crescent',cr:'crescent',pl:'place',dr:'drive',tce:'terrace',terr:'terrace',pde:'parade',ln:'lane',sq:'square',esp:'esplanade',ct:'court',gr:'grove',cl:'close',bvd:'boulevard',blvd:'boulevard',hts:'heights',wy:'way'};
+var EPB_TY={street:1,road:1,avenue:1,highway:1,crescent:1,place:1,drive:1,terrace:1,parade:1,lane:1,square:1,esplanade:1,court:1,grove:1,close:1,boulevard:1,way:1,mall:1,quay:1,arcade:1,wharf:1,junction:1,heights:1};
+function epbAscii(s){return String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase();}
+function epbStreet(s){return epbAscii(s).replace(/[^a-z0-9 ]/g,' ').split(/\s+/).filter(Boolean).map(function(w){return EPB_AB[w]||w;}).join(' ');}
+function epbBare(st){var w=st.split(' ');if(w.length>1&&EPB_TY[w[w.length-1]])w.pop();return w.join(' ');}
+function epbLet(s){return epbAscii(s).replace(/[^a-z]/g,'');}
+function epbLoc(s){var t=epbAscii(s).replace(/\s+(district|city)?\s*council$/,'').replace(/\s+(district|city)$/,'');t=t.replace(/[^a-z]/g,'');return {lowerhutt:'hutt'}[t]||t;}
+function epbDate(d){var m=/^(\d{4})-(\d\d)-(\d\d)$/.exec(d||'');return m?(+m[3])+' '+['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'][+m[2]-1]+' '+m[1]:(d||'');}
+function epbParseTxt(t){var ls=String(t).split('\n'),d=ls.shift().trim(),r=[];ls.forEach(function(l){if(l.trim())r.push(l.split('\t'));});return {d:d,r:r};}
+function epbCSV(t){
+  t=String(t).replace(/^﻿/,'');var rows=[],row=[],f='',q=false;
+  for(var i=0;i<t.length;i++){var c=t[i];
+    if(q){if(c==='"'){if(t[i+1]==='"'){f+='"';i++;}else q=false;}else f+=c;}
+    else if(c==='"')q=true;else if(c===','){row.push(f);f='';}else if(c==='\n'||c==='\r'){if(c==='\r'&&t[i+1]==='\n')i++;row.push(f);f='';rows.push(row);row=[];}else f+=c;}
+  if(f||row.length){row.push(f);rows.push(row);}
+  var h=(rows.shift()||[]).map(function(x){return x.trim();}),ix=EPB_COLS.map(function(c){return h.indexOf(c);});
+  if(ix[1]<0||ix[3]<0||ix[6]<0||ix[10]<0)return null;
+  var cl=function(v){v=String(v==null?'':v).trim();var m=/^="(.*)"$/.exec(v);return (m?m[1]:v).trim().replace(/[\t\r\n]+/g,' ');};
+  return rows.filter(function(r){return r.some(function(x){return String(x).trim();});}).map(function(r){return ix.map(function(k){return k<0?'':cl(r[k]);});});
+}
+function epbIndex(db){var ix={},bare={},st={};db.r.forEach(function(r){
+  var n=epbAscii(r[1]).replace(/\s/g,'')+epbAscii(r[2]).replace(/\s/g,''),s=epbStreet(r[3]+' '+r[4]);if(!s)return;
+  (ix[n+'|'+s]=ix[n+'|'+s]||[]).push(r);(bare[n+'|'+epbBare(s)]=bare[n+'|'+epbBare(s)]||[]).push(r);(st[epbBare(s)]=st[epbBare(s)]||[]).push(r);});
+  db.ix=ix;db.bare=bare;db.st=st;return db;}
+function epbLoad(){
+  if(EPB.db)return Promise.resolve(EPB.db);if(EPB.p)return EPB.p;
+  var dev=null;try{var j=localStorage.getItem(EPB_LS);if(j)dev=JSON.parse(j);}catch(e){}
+  EPB.p=fetch('data/epb.txt').then(function(r){return r.ok?r.text():'';}).then(function(t){return t?epbParseTxt(t):null;},function(){return null;}).then(function(b){
+    var db=(dev&&dev.r&&(!b||String(dev.d)>=String(b.d)))?{d:dev.d,r:dev.r,own:true}:b;EPB.p=null;if(!db)return null;EPB.db=epbIndex(db);return EPB.db;});
+  return EPB.p;}
+function epbParseAddr(addr){var seg=String(addr||'').split(','),m=null,k=0;
+  for(;k<seg.length;k++){m=/^\s*(?:(?:unit|flat|shop|suite)\s+)?(?:([^\s\/]+)\s*\/\s*)?(\d+)\s*([a-z])?\s+(.+?)\s*$/i.exec(seg[k]);if(m)break;}
+  if(!m)return null;
+  return {unit:m[1]||'',n:m[2]+(m[3]||'').toLowerCase(),num:+m[2],s:epbStreet(m[4]),loc:seg.slice(k+1).map(epbLet).filter(Boolean)};}
+function epbMatch(db,addr,ta){
+  var p=epbParseAddr(addr);if(!p||!p.s)return null;var taN=ta?epbLoc(ta):'';
+  var ok=function(r){return (taN&&epbLoc(r[13])===taN)||p.loc.indexOf(epbLet(r[6]))>-1;};
+  var hits=(db.ix[p.n+'|'+p.s]||[]).filter(ok);
+  if(!hits.length)hits=(db.bare[p.n+'|'+epbBare(p.s)]||[]).filter(ok);
+  var near=[];if(!hits.length)near=(db.st[epbBare(p.s)]||[]).filter(function(r){var n=parseInt(r[1],10);return ok(r)&&n&&Math.abs(n-p.num)<=4;});
+  return {p:p,hits:hits,near:near};}
+function epbRowText(r){var x=[];
+  x.push(r[10]&&r[10]!=='Not determined'?'Rating '+r[10]+' NBS':'Rating not determined');
+  if(r[11])x.push('strengthening deadline '+r[11]);if(r[12]==='Yes')x.push('priority building');
+  if(r[8]&&r[8]!=='EPB notice')x.push(r[8]);if(r[14])x.push(r[14].charAt(0).toLowerCase()+r[14].slice(1));
+  return x.join(', ');}
+function epbAddrOf(r){return [(r[0]?r[0]+'/':'')+r[1]+r[2],r[3],r[4]].filter(Boolean).join(' ').replace(/\/ /,'/');}
+async function epbCheck(a,ta){
+  var db=await epbLoad();if(!db)return null;var m=epbMatch(db,a.addr,ta),cp=(db.own?'your register copy':'register copy')+' dated '+epbDate(db.d);
+  if(!m)return {row:{l:'Earthquake-prone register',v:'Couldn’t read the street number. Check the register yourself.',s:'nc'},hit:false};
+  if(m.hits.length){
+    var mine=m.p.unit?m.hits.filter(function(r){return epbLet(r[0])===epbLet(m.p.unit);}):[],use=mine.length?mine:m.hits,u={};
+    var txt=[];use.forEach(function(r){var t=epbRowText(r);if(!u[t]){u[t]=1;txt.push(t);}});
+    var nm=use.map(function(r){return r[7];}).filter(Boolean)[0];
+    var units=use.map(function(r){return r[0];}).filter(Boolean);
+    return {hit:true,row:{l:'Earthquake-prone register',v:'On the register'+(nm?' ('+nm+')':'')+(units.length>1?', '+units.length+' units':units.length?', unit '+units[0]:'')+': '+txt.join('; ')+'. Issued by '+use[0][13]+' '+use[0][9]+' ('+cp+').',s:'hit'}};
+  }
+  var v='Not in the '+cp+'. That isn’t proof the building is safe: it may not be assessed yet.';
+  if(m.near.length){var seen={},ns=[];m.near.forEach(function(r){var k=epbAddrOf(r);if(!seen[k]){seen[k]=1;ns.push(k);}});v+=' Nearby on the register: '+ns.slice(0,3).join(', ')+(ns.length>3?' and '+(ns.length-3)+' more':'')+'. Check it isn’t the same building.';}
+  return {hit:false,row:{l:'Earthquake-prone register',v:v,s:m.near.length?'um':'info'}};
+}
+function epbHTML(a){
+  var h='';if(a.hz&&a.hz.epb&&state.lines&&state.lines.indexOf('mdamage')>-1&&get('line:mdamage','epb')!=='Yes')h+='<div class="btnrow"><button class="btn" type="button" data-act="epb_yes">Answer ‘Yes’ to the earthquake-prone question</button></div>';
+  if(a.hz&&a.hz.epb&&get('line:mdamage','epb')==='Yes')h+='<p class="small">Material Damage now says the building is earthquake-prone.</p>';
+  h+='<p class="small">'+(EPB.msg?esc(EPB.msg)+' ':'')+'Earthquake-prone register: '+(EPB.db?(EPB.db.own?'your copy':'built-in copy')+' dated '+esc(epbDate(EPB.db.d))+', '+EPB.db.r.length.toLocaleString('en-NZ')+' building'+(EPB.db.r.length===1?'':'s')+'. ':'')+'<label class="linkbtn" style="cursor:pointer;text-decoration:underline">Load a newer copy<input type="file" id="epbFile" accept=".csv,text/csv" hidden></label> (download the CSV from <a href="https://epbr.building.govt.nz/" target="_blank" rel="noopener noreferrer">epbr.building.govt.nz</a>). Source: MBIE, CC BY 4.0.</p>';
+  return h;}
+function epbFile(f){
+  f.text().then(function(t){var r=epbCSV(t);
+    if(!r||!r.length){EPB.msg='That file doesn’t look like the register download. Use Export to CSV on the register’s search page.';smRefresh();return;}
+    var n=new Date(),d=n.getFullYear()+'-'+('0'+(n.getMonth()+1)).slice(-2)+'-'+('0'+n.getDate()).slice(-2),o={d:d,r:r},nb=r.length.toLocaleString('en-NZ')+' building'+(r.length===1?'':'s');
+    try{localStorage.setItem(EPB_LS,JSON.stringify(o));EPB.msg='Loaded '+nb+'.';}catch(e){EPB.msg='Loaded '+nb+' for now, but this device had no room to keep the file.';}
+    if(r.length<3000)EPB.msg+=' This copy is smaller than the full national list, so addresses outside the area you searched will show as not found. Download all of New Zealand to avoid that.';
+    EPB.db=epbIndex({d:d,r:r,own:true});if(state.auto)state.auto.hz=null;smRefresh();
+  }).catch(function(){EPB.msg='Couldn’t read that file.';smRefresh();});
 }
 
 /* coreg */
@@ -3122,6 +3204,7 @@ main.addEventListener('change',function(e){
   if(t.dataset&&t.dataset.siteSt!=null){var sh=siteDraw.shapes[+t.dataset.siteSt];if(sh){sh.storeys=+t.value;syncSite();var tt=document.getElementById('sitetools');if(tt)tt.innerHTML=siteTools();}return;}
   if(t.dataset&&t.dataset.cal==='auto'){state.calAuto=t.checked;if(t.checked)calBlocked=false;save();return;}
   if(t.id==='qsFile'){var qf=t.files&&t.files[0];t.value='';if(qf)qf.text().then(function(tx){var m=cfgImport(tx);impMsg=m||'Question set loaded on this device.';render(true);});return;}
+  if(t.id==='epbFile'){var ef=t.files&&t.files[0];t.value='';if(ef)epbFile(ef);return;}
   if(t.id==='impFile'){var pf=t.files&&t.files[0];t.value='';if(pf)startImport(pf);return;}
   if(t.classList&&t.classList.contains('mapsel')&&imp){var ci=+t.dataset.col;imp.map[ci]=t.value;var sv=loadMap();sv[nrm(imp.headers[ci])]=t.value;try{localStorage.setItem(MAPK,JSON.stringify(sv));}catch(x){}return;}
   if(t.name==='impseg'&&imp){imp.defSeg=t.value;return;}
@@ -3182,6 +3265,7 @@ main.addEventListener('click',function(e){
   if(a==='ac_pick'){acPick(b.dataset.for,parseInt(b.dataset.i,10));return;}
   if(a==='ac_all'){var ai=document.getElementById(b.dataset.for),ab=document.getElementById('ac_'+b.dataset.for);if(ai&&ab)hzSearch(ai,acParse(ai.value),ab);return;}
   if(a==='hz_retry'){hzRun();return;}
+  if(a==='epb_yes'){set('line:mdamage','epb','Yes');smRefresh();return;}
   if(a==='ac_area'){var hl='line:house';if(state.auto&&state.lines.indexOf('house')>-1){set(hl,'area',String(state.auto.bsum));render(true);}return;}
   if(a==='qsload'){var qf=document.getElementById('qsFile');if(qf)qf.click();return;}
   if(a==='email')sendInternal();
