@@ -1773,6 +1773,32 @@ document.addEventListener('click',function(e){var b=e.target&&e.target.closest&&
   var sn=loadClients().filter(function(c){return c.key===b.getAttribute('data-key');})[0];if(sn)mgEdit(sn,null);},true);
 (function(){var s=document.createElement('style');s.textContent='.clrow{display:flex;gap:6px;align-items:stretch;margin-bottom:6px}.clrow .clitem{flex:1;min-width:0;margin:0}.cledit{flex:0 0 auto;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--accent);font:inherit;font-size:13px;font-weight:600;padding:0 12px;cursor:pointer}.cledit:hover{border-color:var(--accent)}';document.head.appendChild(s);})();
 
+/* gsv */
+/* ---- Google Street View photo of the frontage (needs the broker's own Google key; display only) ---- */
+var GK={open:false,msg:''};
+function gKey(){try{return (localStorage.getItem('bd_gkey')||'').trim();}catch(e){return '';}}
+function gsvHTML(a){
+  if(!a||!a.x||window.__BD_DEMO)return '';
+  var k=gKey(),h='';
+  if(k){
+    var u='https://maps.googleapis.com/maps/api/streetview?size=640x400&location='+Number(a.y).toFixed(6)+','+Number(a.x).toFixed(6)+'&fov=80&source=outdoor&return_error_code=true&key='+encodeURIComponent(k);
+    h+='<figure class="gsv"><img class="gsvimg" alt="Google Street View looking toward the address" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" src="'+esc(u)+'"><figcaption class="small">Google Street View, looking toward the address from the nearest road. Image © Google. For viewing only; it isn’t added to the submission.</figcaption></figure>';
+  }
+  if(GK.open||!k){
+    if(!GK.open){h+='<p class="small" style="margin-top:8px"><button type="button" class="linkbtn" data-act="gk_open">Add a Google key</button> to see a Street View photo of the frontage here.</p>';}
+    else{h+='<div class="gkbox"><label class="small" for="gk_key" style="display:block;font-weight:600">Google Maps key (starts with AIza)</label><div class="corow"><input class="in" id="gk_key" autocomplete="off" spellcheck="false" placeholder="AIza…" value="'+esc(k)+'"><button class="btn" type="button" data-act="gk_save">Save</button></div>'+
+      '<p class="small" style="margin:6px 0 0">Kept on this device only. Restrict it in Google Cloud to https://gk1nz.github.io/* and the Street View Static API. Each look-up sends the site address to Google.</p>'+(k?'<p class="small" style="margin:6px 0 0"><button type="button" class="linkbtn" data-act="gk_del">Remove the key</button></p>':'')+(GK.msg?'<p class="small" role="status">'+esc(GK.msg)+'</p>':'')+'</div>';}
+  }else{h+='<p class="small" style="margin-top:4px"><button type="button" class="linkbtn" data-act="gk_open">Change Google key</button></p>';}
+  return h;
+}
+document.addEventListener('error',function(e){var t=e.target;if(t&&t.classList&&t.classList.contains('gsvimg')){var f=t.closest('figure');if(f)f.innerHTML='<p class="small" style="margin:8px 0 0">No Street View photo for this spot, or Google didn’t accept the key. Check the key’s website restriction includes https://gk1nz.github.io/* and that the Street View Static API is enabled.</p>';}},true);
+document.addEventListener('click',function(e){var b=e.target&&e.target.closest&&e.target.closest('[data-act^="gk_"]');if(!b)return;e.preventDefault();e.stopPropagation();var a=b.getAttribute('data-act');
+  if(a==='gk_open'){GK.open=true;GK.msg='';}
+  if(a==='gk_save'){var v=((document.getElementById('gk_key')||{}).value||'').trim();if(!/^AIza[0-9A-Za-z_-]{30,}$/.test(v)){GK.msg='That doesn’t look like a Google key. It starts with AIza and is about 39 characters. Use the copy button in Google Cloud.';smRefresh();return;}try{localStorage.setItem('bd_gkey',v);}catch(x){}GK.open=false;GK.msg='';}
+  if(a==='gk_del'){try{localStorage.removeItem('bd_gkey');}catch(x){}GK.open=false;}
+  smRefresh();},true);
+(function(){var s=document.createElement('style');s.textContent='.gsv{margin:10px 0 0}.gsv img{display:block;width:100%;height:auto;border-radius:10px;border:1px solid var(--line);background:var(--field)}.gsv figcaption{margin-top:4px}.gkbox{border:1.5px solid var(--line);border-radius:10px;padding:10px 12px;margin-top:10px}.linkbtn{background:none;border:0;padding:0;font:inherit;color:var(--accent);text-decoration:underline;cursor:pointer}';document.head.appendChild(s);})();
+
 function autoPanel(v){var a=state.auto;if(!a||!v||a.addr!==String(v).trim())return '';
   var h='<div class="calcbox autop"><h3>From LINZ data</h3><div class="autorows">';
   if(a.live&&!a.parea&&a.hz&&a.hz.busy)h+='<div><span>Land parcel and buildings</span><b>Looking up\u2026</b></div>';
@@ -1783,6 +1809,7 @@ function autoPanel(v){var a=state.auto;if(!a||!v||a.addr!==String(v).trim())retu
   if(a.bsum&&state.lines&&state.lines.indexOf('house')>-1)h+='<div class="btnrow"><button class="btn" type="button" data-act="ac_area">Use '+a.bsum.toLocaleString('en-NZ')+' m² as house floor area</button></div>';
   var sm=photos.filter(function(p){return p.id==='sitemap';})[0];
   if(sm)h+='<img class="sitemap" alt="Aerial photo of the site with the address point marked" src="'+esc(sm.url)+'">';
+  h+=gsvHTML(a);
   if(SM.msg)h+='<p class="small" role="status">'+esc(SM.msg)+'</p>';
   var hk=window.BDMG.linzKey(),hl=window.BDMG.ldsKey();
   if(a.x)h+='<div class="btnrow"><a class="btn" href="'+esc(satUrl(a))+'" target="_blank" rel="noopener noreferrer">Open satellite view</a>'+'<a class="btn" href="https://www.google.com/maps/@?api=1&map_action=pano&viewpoint='+Number(a.y).toFixed(6)+','+Number(a.x).toFixed(6)+'" target="_blank" rel="noopener noreferrer">Open Street View</a>'+((hk||hl)&&!SM.busy?'<button class="btn" type="button" data-act="ac_map">'+(sm?'Refresh site photo':'Add site photo')+'</button>':'')+'</div>';
