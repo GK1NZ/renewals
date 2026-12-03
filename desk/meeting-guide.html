@@ -501,7 +501,7 @@ var DECL=[
   Q('role','Role','text'),
   Q('date','Date','date')
 ];
-var QUICK_TASKS=['Send quotes','Chase valuation','Request claims history','Book renewal meeting','Send invoice','Update CRM'];
+var QUICK_TASKS=['Send quotes','Chase valuation','Request claims history','Get the BWOF and compliance schedule','Book renewal meeting','Send invoice','Update CRM'];
 
 var SEG={
   domestic:{label:'Domestic',tag:'Home, contents, vehicles and personal items',
@@ -615,6 +615,9 @@ var LINES={
     Q('constr','Construction','opt',{full:true,opts:['Concrete or steel','Brick or masonry','Timber frame','Mixed']}),
     Q('epb','Building earthquake-prone or below 34% NBS?','opt',{opts:['No','Yes','Not sure']}),
     Q('spr','Sprinklers fitted?',YN),
+    Q('fireDet','Fire alarm or detection','multi',{full:true,opts:['None','Smoke alarms only (battery or hard-wired)','Fire alarm system with manual call points (break-glass)','Heat or smoke detectors connected to a fire alarm panel','Monitored: the alarm calls Fire and Emergency automatically','Not sure'],hint:'Tick all that apply.'}),
+    Q('bwof','Does the building have a current building warrant of fitness (BWOF)?','opt',{full:true,opts:['Yes, current','Yes, but it has expired','Not needed for this building','Not sure (ask the landlord or property manager)'],hint:'Buildings with systems such as sprinklers, fire alarms, lifts or emergency lighting usually need a BWOF each year, displayed inside the building. If you can, send a photo of it.'}),
+    Q('bwofExp','BWOF expiry date','date',{showIf:['bwof','Yes, current']}),
     Q('haz','Hazardous or flammable goods stored?',YN,{f:'hazmat'}),
     Q('hazD','What and how much?','area',{full:true,showIf:['haz','Yes'],f:'hazmat'}),
     Q('valn','Date of last valuation','date'),
@@ -1478,6 +1481,27 @@ async function hzSite(a,lds){
   hzFeats(bj,101290).forEach(function(f){smRings(f.geometry).forEach(function(r){var cx=0,cy=0;r.forEach(function(p){cx+=p[0];cy+=p[1];});cx/=r.length;cy/=r.length;if(rings.some(function(pg){return smInside(cx,cy,pg);})){sum+=hzRingArea(r,k);cnt++;}});});
   a.bsum=Math.round(sum);a.bcnt=cnt;
 }
+/* Christchurch City Council open data: rating values and building heights for the rating unit at the address */
+function hzMoney(n){return n==null||n===''?'':'$'+Number(n).toLocaleString('en-NZ');}
+async function hzProp(a){
+  var P=CCC+'Property/MapServer/',out=[];
+  var ru=await hzJ(P+'2/query?f=json&geometry='+a.x+','+a.y+'&geometryType=esriGeometryPoint&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=ValuationRollNumber,ValuationVisitOrder,ValuationAlphaID,drvLegalDescription&returnGeometry=true&outSR=4326');
+  var f=ru.features&&ru.features[0];if(!f)return out;var at=f.attributes||{},rings=(f.geometry&&f.geometry.rings)||[];
+  if(at.drvLegalDescription)out.push({l:'Legal description',v:at.drvLegalDescription,s:'info'});
+  if(at.ValuationRollNumber&&at.ValuationVisitOrder){
+    var w="ValuationRollNumber='"+String(at.ValuationRollNumber).replace(/'/g,'')+"' AND VisitOrder='"+String(at.ValuationVisitOrder).replace(/'/g,'')+"'"+(at.ValuationAlphaID?" AND AlphaID='"+String(at.ValuationAlphaID).replace(/'/g,'')+"'":'');
+    var vj=await hzJ(P+'21/query?f=json&where='+encodeURIComponent(w)+'&outFields=CapitalValue,LandValue,ImprovementsValue,ValuationReference&returnGeometry=false');
+    var v=vj.features&&vj.features[0]&&vj.features[0].attributes;
+    if(v){out.push({l:'Council capital value (rating)',v:hzMoney(v.CapitalValue),s:'info'});out.push({l:'Land value',v:hzMoney(v.LandValue),s:'info'});out.push({l:'Improvements value (not rebuild cost)',v:hzMoney(v.ImprovementsValue),s:'info'});}
+  }
+  if(rings.length){
+    var bj=await hzJ(P+'12/query?f=json&geometry='+a.x+','+a.y+'&geometryType=esriGeometryPoint&inSR=4326&distance=150&units=esriSRUnit_Meter&outFields=drvLiDARHeight,drvLiDARDate,drvBuildingConsentHeight&returnGeometry=true&outSR=4326');
+    var hs=[];((bj&&bj.features)||[]).forEach(function(b){var r=b.geometry&&b.geometry.rings&&b.geometry.rings[0];if(!r)return;var cx=0,cy=0;r.forEach(function(p){cx+=p[0];cy+=p[1];});cx/=r.length;cy/=r.length;
+      if(rings.some(function(pg){return smInside(cx,cy,pg);})){var h=b.attributes.drvBuildingConsentHeight||b.attributes.drvLiDARHeight;if(h)hs.push({h:h,y:b.attributes.drvLiDARDate,c:!!b.attributes.drvBuildingConsentHeight});}});
+    if(hs.length){hs.sort(function(x,y){return y.h-x.h;});var t=hs[0];out.push({l:'Tallest building on the section',v:(Math.round(t.h*10+1e-6)/10).toFixed(1)+' m to the roof'+(t.c?' (building consent)':t.y?' (LiDAR '+t.y+')':''),s:'info'});}
+  }
+  return out;
+}
 async function hzRun(){
   var a=state.auto;if(!a||!a.x)return;var my=++HZ.seq,addr=a.addr,lds=window.BDMG.ldsKey(),bm=window.BDMG.linzKey();
   HZ.running=true;a.hz={busy:true};smRefresh();
@@ -1487,23 +1511,25 @@ async function hzRun(){
   if(a.live&&lds&&!a.parea){try{await hzSite(a,lds);}catch(e){}}
   var reg=HZR[ta],jobs=[];
   if(reg)reg.chk.forEach(function(c){jobs.push(safe(hzCheck(c,a),c.l));});
+  var pj=ta==='Christchurch City'?hzProp(a).catch(function(){return [];}):Promise.resolve([]);
   jobs.push(safe(hzFault(a),'Nearest active fault'));
   if(bm)jobs.push(safe(hzHeight(a,bm),'Ground height'));
-  var res=await Promise.all(jobs);
+  var res=await Promise.all(jobs),prop=await pj;
   if(my===HZ.seq)HZ.running=false;
   if(my!==HZ.seq||!state.auto||state.auto.addr!==addr)return;
   if(ta)rows.push({l:'District council',v:ta,s:'info'});
   if(reg)src.push(reg.who);
   else rows.push({l:'Council hazard maps',v:ta?'Not covered in Broker Desk yet. Check the council\u2019s own hazard map.':'Couldn\u2019t find the council for this address',s:'nc'});
   rows=rows.concat(res);src.push('GNS Science NZ Active Faults Database');if(bm)src.push('LINZ elevation');
-  a=state.auto;a.ta=ta;a.hz={rows:rows,src:src,ta:ta,at:new Date().toISOString().slice(0,10)};
-  a.flood=rows.filter(function(r){return r.s!=='err'&&r.s!=='nc';}).map(function(r){return [r.l,r.v];});
+  if(prop.length)src.push('Christchurch City Council rating and building data');
+  a=state.auto;a.ta=ta;a.hz={rows:rows,prop:prop,src:src,ta:ta,at:new Date().toISOString().slice(0,10)};
+  a.flood=rows.filter(function(r){return r.s!=='err'&&r.s!=='nc';}).concat(prop).map(function(r){return [r.l,r.v];});
   save();smRefresh();
 }
 function hzPanel(a){
   if(!a.hz){if(a.x&&!HZ.pend){HZ.pend=true;setTimeout(function(){HZ.pend=false;hzRun();},0);}return '<p class="small" role="status">Checking hazard maps\u2026</p>';}
   if(a.hz.busy){if(!HZ.running&&!HZ.pend){HZ.pend=true;setTimeout(function(){HZ.pend=false;hzRun();},0);}return '<p class="small" role="status">Checking council hazard maps and national data\u2026</p>';}
-  var h='<h3 style="margin-top:14px">Hazards</h3><div class="autorows hzrows">'+a.hz.rows.map(function(r){return '<div class="hz-'+r.s+'"><span>'+esc(r.l)+'</span><b>'+esc(r.v)+'</b></div>';}).join('')+'</div>';
+  var h=(a.hz.prop&&a.hz.prop.length?'<h3 style="margin-top:14px">Council property data</h3><div class="autorows">'+a.hz.prop.map(function(r){return '<div><span>'+esc(r.l)+'</span><b>'+esc(r.v)+'</b></div>';}).join('')+'</div><p class="small">Council rating values are for rates, not insurance. Use them as a sense check against the sums insured.</p>':'')+'<h3 style="margin-top:14px">Hazards</h3><div class="autorows hzrows">'+a.hz.rows.map(function(r){return '<div class="hz-'+r.s+'"><span>'+esc(r.l)+'</span><b>'+esc(r.v)+'</b></div>';}).join('')+'</div>';
   var nc=a.hz.rows.some(function(r){return r.s==='nc';}),er=a.hz.rows.some(function(r){return r.s==='err';});
   if(nc&&a.hz.ta)h+='<p class="small"><a href="'+esc('https://www.google.com/search?q='+encodeURIComponent(a.hz.ta+' council natural hazards flood map'))+'" target="_blank" rel="noopener noreferrer">Find the '+esc(a.hz.ta)+' hazard map</a></p>';
   if(er)h+='<div class="btnrow"><button class="btn" type="button" data-act="hz_retry">Check again</button></div>';
@@ -1926,7 +1952,7 @@ function addrLinks(v){
   var a=String(v||'').trim();
   if(!a)return '<span class="small">Enter the address to get look-up links.</span>';
   var q=encodeURIComponent(a+(/new zealand|\bnz\b/i.test(a)?'':', New Zealand')),w=encodeURIComponent(a+' New Zealand');
-  var L=[['Google Maps','https://www.google.com/maps/search/?api=1&query='+q],['OpenStreetMap','https://www.openstreetmap.org/search?query='+q],['LINZ Basemaps','https://basemaps.linz.govt.nz/'],['QV (year built, RV)','https://www.google.com/search?q=site%3Aqv.co.nz+'+w],['homes.co.nz','https://www.google.com/search?q=site%3Ahomes.co.nz+'+w],['Council property record','https://www.google.com/search?q='+w+'+council+property+file+year+built+LIM'],['Rating and property info','https://www.google.com/search?q='+w+'+rateable+value+property+information'],['Flood and hazard maps','https://www.google.com/search?q='+w+'+council+flood+hazard+map'],['Natural Hazards Portal','https://www.naturalhazardsportal.govt.nz/']];
+  var L=[['Google Maps','https://www.google.com/maps/search/?api=1&query='+q],['OpenStreetMap','https://www.openstreetmap.org/search?query='+q],['LINZ Basemaps','https://basemaps.linz.govt.nz/'],['QV (year built, RV)','https://www.google.com/search?q=site%3Aqv.co.nz+'+w],['homes.co.nz','https://www.google.com/search?q=site%3Ahomes.co.nz+'+w],['Council property record','https://www.google.com/search?q='+w+'+council+property+file+year+built+LIM'],['Rating and property info','https://www.google.com/search?q='+w+'+rateable+value+property+information'],['Flood and hazard maps','https://www.google.com/search?q='+w+'+council+flood+hazard+map'],['Natural Hazards Portal','https://www.naturalhazardsportal.govt.nz/'],['Earthquake-prone register','https://epbr.building.govt.nz/'],['BWOF and compliance schedule','https://www.google.com/search?q='+w+'+council+building+warrant+of+fitness+compliance+schedule+property+file']];
   return L.map(function(x){return '<a href="'+esc(x[1])+'" target="_blank" rel="noopener noreferrer">'+esc(x[0])+'</a>';}).join('');
 }
 function siteAddr(){return get('client','address')||get('line:house','address')||get('line:landlord','address')||get('profile','address')||'';}
